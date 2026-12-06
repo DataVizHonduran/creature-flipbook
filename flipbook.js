@@ -272,7 +272,153 @@ const FB = (() => {
   // progress of one part along the pen path, given overall progress p in [0,1]
   const local = (pt, sp, p) => (p >= 1 ? 1 : pt.nolin ? 0 : clamp((p * sp.total - pt.start) / pt.len));
 
+  // ---------- Pokémon mode: trace official artwork's line art ----------
+  const POKE_MAX = 1025;
+  const ART = (id) => `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${id}.png`;
+  const S = 220; // working resolution of the line-art grid
+  const loaded = {};
+
+  function loadImg(src) {
+    return new Promise((ok, bad) => {
+      const im = new Image();
+      im.crossOrigin = "anonymous";
+      im.onload = () => ok(im);
+      im.onerror = bad;
+      im.src = src;
+    });
+  }
+
+  // Promise of a drawable species for a week seed: Pokémon if artwork loads, else original creature.
+  function loadSpecies(seed) {
+    return (loaded[seed] ??= (async () => {
+      const id = (seed % POKE_MAX) + 1;
+      try {
+        const [img, name] = await Promise.all([
+          loadImg(ART(id)),
+          fetch(`https://pokeapi.co/api/v2/pokemon-species/${id}`).then((r) => r.json())
+            .then((j) => (j.names.find((x) => x.language.name === "en") || {}).name || j.name)
+            .catch(() => `#${id}`),
+        ]);
+        return pokeSpecies(seed, id, img, name);
+      } catch (e) {
+        return species(seed);
+      }
+    })());
+  }
+
+  function pokeSpecies(seed, id, img, name) {
+    const c = document.createElement("canvas");
+    c.width = c.height = S;
+    const g = c.getContext("2d", { willReadFrequently: true });
+    g.drawImage(img, 0, 0, S, S);
+    const d = g.getImageData(0, 0, S, S).data;
+    const A = (x, y) => (x < 0 || y < 0 || x >= S || y >= S ? 0 : d[(y * S + x) * 4 + 3]);
+    const mask = new Uint8Array(S * S), Lm = new Float32Array(S * S);
+    for (let i = 0; i < S * S; i++) Lm[i] = 0.3 * d[i * 4] + 0.59 * d[i * 4 + 1] + 0.11 * d[i * 4 + 2];
+    const Lv = (x, y) => Lm[Math.min(S - 1, Math.max(0, y)) * S + Math.min(S - 1, Math.max(0, x))];
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const k = (y * S + x) * 4;
+      if (d[k + 3] < 128) continue;
+      const edge = A(x - 1, y) < 128 || A(x + 1, y) < 128 || A(x, y - 1) < 128 || A(x, y + 1) < 128;
+      // interior lines: Sobel on luminance, only the darker side of an edge (keeps lines 1px thick)
+      const gx = Lv(x + 1, y - 1) + 2 * Lv(x + 1, y) + Lv(x + 1, y + 1) - Lv(x - 1, y - 1) - 2 * Lv(x - 1, y) - Lv(x - 1, y + 1);
+      const gy = Lv(x - 1, y + 1) + 2 * Lv(x, y + 1) + Lv(x + 1, y + 1) - Lv(x - 1, y - 1) - 2 * Lv(x, y - 1) - Lv(x + 1, y - 1);
+      const g = Math.hypot(gx, gy), dark = Lm[y * S + x] < (Lv(x - 1, y) + Lv(x + 1, y) + Lv(x, y - 1) + Lv(x, y + 1)) / 4;
+      if (Lm[y * S + x] < 75 || edge || (g > 140 && dark)) mask[y * S + x] = 1;
+    }
+    // connected strokes: DFS from each component's topmost pixel; biggest (silhouette) first, then top-to-bottom
+    const seen = new Uint8Array(S * S), comps = [];
+    for (let i0 = 0; i0 < S * S; i0++) {
+      if (!mask[i0] || seen[i0]) continue;
+      const out = [], st = [i0];
+      seen[i0] = 1;
+      while (st.length) {
+        const i = st.pop();
+        out.push(i);
+        const x = i % S, y = (i / S) | 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy, j = ny * S + nx;
+          if ((dx || dy) && nx >= 0 && ny >= 0 && nx < S && ny < S && mask[j] && !seen[j]) { seen[j] = 1; st.push(j); }
+        }
+      }
+      if (out.length > 3) comps.push(out);
+    }
+    comps.sort((a, b) => b.length - a.length);
+    const order = comps.length ? comps[0].concat(...comps.slice(1).sort((a, b) => a[0] - b[0])) : [];
+    // cached full layers
+    const layer = (color) => {
+      const l = document.createElement("canvas");
+      l.width = l.height = S;
+      const lg = l.getContext("2d");
+      lg.fillStyle = color;
+      for (const i of order) lg.fillRect(i % S, (i / S) | 0, 1, 1);
+      return l;
+    };
+    const wash = document.createElement("canvas");
+    wash.width = wash.height = S;
+    const wg = wash.getContext("2d");
+    wg.filter = "saturate(0.7) brightness(1.08) blur(1.2px)";
+    wg.drawImage(img, 0, 0, S, S);
+    return { kind: "poke", seed, id, name, img, order, pencil: layer("rgb(80,80,88)"), ink: layer("rgb(28,22,24)"), wash };
+  }
+
+  function drawPoke(ctx, sp, i, n, W, H) {
+    const t = n > 1 ? i / (n - 1) : 1;
+    const sketch = clamp(t / 0.5), s3 = clamp((t - 0.5) / 0.25), s4 = clamp((t - 0.75) / 0.25);
+    const art = clamp((s4 - 0.6) / 0.4);
+    paper(ctx, W, H, sp.seed);
+    const D = W * 0.8 * (0.82 + 0.16 * ease(t)), ox = (W - D) / 2, oy = (H - D) / 2 + H * 0.02, p = D / S;
+    const N = sp.order.length;
+    let tip = null;
+    const dots = (k, color) => {
+      ctx.fillStyle = color;
+      for (let j = 0; j < k; j++) { const q = sp.order[j]; ctx.fillRect(ox + (q % S) * p, oy + ((q / S) | 0) * p, p * 1.15, p * 1.15); }
+      if (k > 0 && k < N) { const q = sp.order[k - 1]; tip = [ox + (q % S) * p, oy + ((q / S) | 0) * p]; }
+    };
+    // pencil
+    ctx.globalAlpha = 0.7 * (1 - 0.8 * s4);
+    const kp = Math.floor(sketch * N);
+    if (kp >= N) ctx.drawImage(sp.pencil, ox, oy, D, D); else dots(kp, "rgb(80,80,88)");
+    // watercolor
+    if (s3 > 0) { ctx.globalAlpha = s3 * 0.85 * (1 - art); ctx.drawImage(sp.wash, ox, oy, D, D); }
+    // ink
+    if (s4 > 0) {
+      ctx.globalAlpha = 1 - art;
+      const ki = Math.floor(s4 * N);
+      if (ki >= N) ctx.drawImage(sp.ink, ox, oy, D, D); else dots(ki, "rgb(28,22,24)");
+    }
+    // real artwork resolves on the last pages
+    if (art > 0) { ctx.globalAlpha = art; ctx.drawImage(sp.img, ox, oy, D, D); }
+    ctx.globalAlpha = 1;
+    if (tip) pencilTip(ctx, tip[0], tip[1], W / 240);
+    pageLabels(ctx, sp, i, n, W, H, s4 >= 1);
+  }
+
+  function pencilTip(ctx, x, y, u) {
+    const L = 34 * u;
+    ctx.save();
+    ctx.lineWidth = 7 * u; ctx.lineCap = "butt";
+    ctx.strokeStyle = "#f2c14e";
+    ctx.beginPath(); ctx.moveTo(x + 5 * u, y - 5 * u); ctx.lineTo(x + L, y - L); ctx.stroke();
+    ctx.strokeStyle = "#e89aa0";
+    ctx.beginPath(); ctx.moveTo(x + L - 1, y - L + 1); ctx.lineTo(x + L + 5 * u, y - L - 5 * u); ctx.stroke();
+    ctx.fillStyle = "#e9cfa3";
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 2.5 * u, y - 7.5 * u); ctx.lineTo(x + 7.5 * u, y - 2.5 * u); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#333";
+    ctx.beginPath(); ctx.arc(x, y, 1.8 * u, 0, 6.28); ctx.fill();
+    ctx.restore();
+  }
+
+  function pageLabels(ctx, sp, i, n, W, H, showName) {
+    ctx.fillStyle = "rgba(60,50,40,0.7)";
+    ctx.font = `${Math.round(W / 16)}px 'Patrick Hand', 'Comic Sans MS', cursive`;
+    ctx.textAlign = "right";
+    ctx.fillText(`${i + 1} / ${n}`, W - W * 0.04, H - H * 0.04);
+    if (showName) { ctx.textAlign = "left"; ctx.fillText(sp.name, W * 0.13, H * 0.09); }
+  }
+
   function drawFrame(ctx, sp, i, n, W, H) {
+    if (sp.kind === "poke") return drawPoke(ctx, sp, i, n, W, H);
     const t = n > 1 ? i / (n - 1) : 1;
     const sketch = clamp(t / 0.5);            // pencil traces every part in order
     const s2 = clamp((t - 0.2) / 0.3);        // lines tighten
@@ -420,5 +566,5 @@ const FB = (() => {
     pause() { this.playing = false; if (this.ui.btn) this.ui.btn.textContent = "▶"; }
   }
 
-  return { fnv1a, isoWeek, species, drawFrame, Player };
+  return { fnv1a, isoWeek, species, loadSpecies, drawFrame, Player };
 })();

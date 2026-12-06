@@ -1,6 +1,8 @@
-# PLW Creature Flipbook
+# PLW Pokémon Flipbook
 
-Kids submit username + weekly PLW. Each ISO week (America/New_York) gets one procedurally generated original creature; each kid's flipbook of it is PLW pages long (pencil → outline → watercolor → ink).
+Kids submit username + weekly PLW. Each ISO week (America/New_York) picks one Pokémon (#1–1025, from the week's seed). The page loads its official artwork from the PokeAPI sprites repo, extracts the line art, and each kid's flipbook is PLW pages long: pencil traces the lines (0–50%), watercolor (50–75%), ink retrace (75–100%), real artwork resolves on the last pages. If the artwork can't load, a procedural original creature is drawn instead.
+
+Pokémon artwork © Nintendo / Game Freak / The Pokémon Company; fan project, not affiliated.
 
 - `index.html`, `flipbook.js` — static site (GitHub Pages, main branch root)
 - `apps_script/Code.gs` — form backend, writes a Google Sheet

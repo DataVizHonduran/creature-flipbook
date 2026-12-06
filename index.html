@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PLW Creature Flipbook</title>
+<title>PLW Pokémon Flipbook</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Patrick+Hand&display=swap" rel="stylesheet">
 <style>
@@ -39,8 +39,8 @@
 </head>
 <body>
 <header>
-  <h1>PLW Creature Flipbook</h1>
-  <div class="sub">A new creature hatches every week. Your PLW = how many pages your flipbook gets.</div>
+  <h1>PLW Pokémon Flipbook</h1>
+  <div class="sub">A new Pokémon every week. Your PLW = how many pages your flipbook gets.</div>
 </header>
 <main>
   <form class="card" id="f">
@@ -53,6 +53,7 @@
   <div id="gallery"></div>
 </main>
 <div id="modal"></div>
+<footer style="text-align:center;opacity:.6;padding:0 0 24px;font-size:.9rem">Pokémon artwork © Nintendo / Game Freak / The Pokémon Company via PokeAPI. Fan project, not affiliated.</footer>
 
 <script src="flipbook.js"></script>
 <script>
@@ -62,8 +63,7 @@ const APPS_SCRIPT_URL = "";
 const gallery = document.getElementById("gallery");
 const msg = document.getElementById("msg");
 const modal = document.getElementById("modal");
-const speciesCache = {};
-const getSpecies = (seed) => (speciesCache[seed] ??= FB.species(seed));
+const getSpecies = (seed) => FB.loadSpecies(seed);
 
 function kidCard(sp, user, plw, big = false) {
   const el = document.createElement("div");
@@ -89,11 +89,12 @@ function openModal(sp, user, plw) {
 }
 modal.onclick = () => { modal.style.display = "none"; modal.innerHTML = ""; };
 
-function render(weeks) {
+async function render(weeks) {
   gallery.innerHTML = "";
   if (!weeks.length) { gallery.innerHTML = `<div class="empty">No flipbooks yet — be the first!</div>`; return; }
-  for (const wk of weeks) {
-    const sp = getSpecies(wk.seed);
+  const all = await Promise.all(weeks.map((wk) => getSpecies(wk.seed)));
+  for (const [k, wk] of weeks.entries()) {
+    const sp = all[k];
     const sec = document.createElement("section");
     sec.className = "week";
     sec.innerHTML = `<h2></h2><div class="meta"></div><div class="grid"></div>`;
@@ -112,7 +113,7 @@ document.getElementById("f").onsubmit = async (ev) => {
   if (!user || !(plw >= 1)) { msg.textContent = "Need a username and a PLW of at least 1."; return; }
   // instant local preview with this week's creature
   const week = FB.isoWeek();
-  const sp = getSpecies(FB.fnv1a(week));
+  const sp = await getSpecies(FB.fnv1a(week));
   document.querySelector(".preview")?.remove();
   const card = kidCard(sp, `${user} (preview)`, plw);
   card.classList.add("preview");
