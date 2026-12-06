@@ -1,6 +1,6 @@
 # PLW Pokémon Flipbook
 
-Kids submit username + weekly PLW. Each ISO week (America/New_York) picks one Gen-1 evolution line (#1–151, from the week's seed); kids start at its base form. Every 500 cumulative PLW (summed over all weeks, case-insensitive username) unlocks one evolution stage for that kid's flipbook (e.g. 500 → Charmeleon, 1000 → Charizard). Eevee's branch is picked by the seed. The page loads its official artwork from the PokeAPI sprites repo, extracts the line art, and each kid's flipbook is PLW pages long: pencil traces the lines (0–50%), watercolor (50–75%), ink retrace (75–100%), real artwork resolves on the last pages. If the artwork can't load, a procedural original creature is drawn instead.
+Kids submit username + weekly PLW. Each ISO week (America/New_York) picks one Gen-1 evolution line (#1–151, from the week's seed). A kid's book has PLW pages; one Pokémon takes 150 pages to draw (pencil → watercolor → ink → artwork). Every 500 cumulative PLW (all weeks, case-insensitive username) unlocks one evolution: that week, pages after 150 show a 15-page evolution flash, then the next form drawn over 135 pages. Without an unlock, extra pages hold the finished drawing; under 150 pages the drawing stays unfinished. Eevee's branch is picked by the seed. Artwork from PokeAPI; procedural original creature if it can't load.
 
 Pokémon artwork © Nintendo / Game Freak / The Pokémon Company; fan project, not affiliated.
 

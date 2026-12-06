@@ -398,7 +398,6 @@ const FB = (() => {
     if (art > 0) { ctx.globalAlpha = art; ctx.drawImage(sp.img, ox, oy, D, D); }
     ctx.globalAlpha = 1;
     if (tip) pencilTip(ctx, tip[0], tip[1], W / 240);
-    pageLabels(ctx, sp, i, n, W, H, s4 >= 1);
   }
 
   function pencilTip(ctx, x, y, u) {
@@ -526,17 +525,37 @@ const FB = (() => {
     }
     ctx.restore();
 
-    // page number + name
-    ctx.fillStyle = "rgba(60,50,40,0.7)";
-    ctx.font = `${Math.round(W / 16)}px 'Patrick Hand', 'Comic Sans MS', cursive`;
-    ctx.textAlign = "right";
-    ctx.fillText(`${i + 1} / ${n}`, W - W * 0.04, H - H * 0.04);
-    if (s4 >= 1) ctx.textAlign = "left", ctx.fillText(sp.name, W * 0.13, H * 0.09);
+  }
+
+  // ---------- book: one Pokémon per SEG pages; unlocked evolutions continue after a FLASH ----------
+  const SEG = 150, FLASH = 15;
+  // forms: species to draw in order (base, then unlocked evolutions); i = global page, n = PLW
+  function drawBook(ctx, forms, i, n, W, H) {
+    const k = Math.min(forms.length - 1, Math.floor(i / SEG));
+    const li = Math.min(SEG - 1, i - k * SEG);
+    let done;
+    if (k > 0 && li < FLASH) {
+      // evolution flash: previous form glows white
+      drawFrame(ctx, forms[k - 1], SEG - 1, SEG, W, H);
+      const a = Math.pow((li + 1) / FLASH, 0.6);
+      const g = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, W * 0.7);
+      g.addColorStop(0, `rgba(255,255,255,${a})`);
+      g.addColorStop(0.5, `rgba(255,255,240,${a * 0.95})`);
+      g.addColorStop(1, `rgba(255,250,235,${a * 0.8})`);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      done = false;
+    } else {
+      const off = k > 0 ? FLASH : 0, len = SEG - off;
+      drawFrame(ctx, forms[k], li - off, len, W, H);
+      done = li === SEG - 1;
+    }
+    pageLabels(ctx, forms[k], i, n, W, H, done);
   }
 
   // ---------- player ----------
   class Player {
-    constructor(canvas, sp, n, ui = {}) {
+    constructor(canvas, forms, n, ui = {}) {
+      const sp = Array.isArray(forms) ? forms : [forms];
       this.c = canvas; this.ctx = canvas.getContext("2d");
       this.sp = sp; this.n = Math.max(1, n | 0); this.i = this.n - 1;
       this.ui = ui; this.playing = false; this.fps = 12;
@@ -549,7 +568,7 @@ const FB = (() => {
       const dpr = window.devicePixelRatio || 1, W = this.c.clientWidth || this.c.width, H = this.c.clientHeight || this.c.height;
       if (this.c.width !== Math.round(W * dpr)) { this.c.width = Math.round(W * dpr); this.c.height = Math.round(H * dpr); }
       this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      drawFrame(this.ctx, this.sp, i, this.n, W, H);
+      drawBook(this.ctx, this.sp, i, this.n, W, H);
       if (this.ui.range) this.ui.range.value = i;
     }
     play() {
@@ -573,5 +592,5 @@ const FB = (() => {
     pause() { this.playing = false; if (this.ui.btn) this.ui.btn.textContent = "▶"; }
   }
 
-  return { fnv1a, isoWeek, species, loadPokemon, evoLine, EVO_STEP, drawFrame, Player };
+  return { fnv1a, isoWeek, species, loadPokemon, evoLine, EVO_STEP, SEG, drawFrame, drawBook, Player };
 })();
