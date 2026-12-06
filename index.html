@@ -127,7 +127,23 @@ document.getElementById("f").onsubmit = async (ev) => {
   } catch (e) { msg.textContent = "Couldn't send — try again."; }
 };
 
-fetch("data/creatures.json", { cache: "no-store" })
+// ?demo → random sample: 6 past weeks, 3-6 kids each, random PLW
+function demoData() {
+  const names = ["Kid A", "Kid B", "Kid C", "Kid D", "Kid E", "Kid F"];
+  const out = [], d = new Date();
+  for (let w = 0; w < 6; w++, d.setDate(d.getDate() - 7)) {
+    const week = FB.isoWeek(d);
+    const k = 3 + Math.floor(Math.random() * 4);
+    const entries = names.slice(0, k).map((user) => ({ user, plw: 5 + Math.floor(Math.random() * 400) }));
+    out.push({ week, seed: FB.fnv1a(week), entries: entries.sort((a, b) => b.plw - a.plw) });
+  }
+  return out;
+}
+
+if (new URLSearchParams(location.search).has("demo")) {
+  document.querySelector(".sub").textContent += " — DEMO: random PLW numbers, refresh for a new set.";
+  render(demoData());
+} else fetch("data/creatures.json", { cache: "no-store" })
   .then((r) => r.json()).then(render)
   .catch(() => { gallery.innerHTML = `<div class="empty">Couldn't load the gallery.</div>`; });
 </script>
