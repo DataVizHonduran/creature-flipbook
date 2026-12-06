@@ -88,6 +88,17 @@ const FB = (() => {
     for (let i = 0; i < n; i++) sp.name += pick(SYL);
     sp.name = sp.name[0].toUpperCase() + sp.name.slice(1);
     sp.parts = buildParts(sp, r);
+    // pen order: body/head first, then features by order; each part gets a time slot ~ its stroke length
+    sp.seq = sp.parts.filter((pt) => !pt.nolin).sort((a, b) => (b.core - a.core) || (a.order - b.order));
+    let L = 0;
+    for (const pt of sp.seq) {
+      let len = 0;
+      const q = pt.closed ? pt.pts.concat([pt.pts[0]]) : pt.pts;
+      for (let k = 1; k < q.length; k++) len += Math.hypot(q[k][0] - q[k - 1][0], q[k][1] - q[k - 1][1]);
+      pt.len = Math.max(len, 0.15); pt.start = L; L += pt.len;
+    }
+    sp.total = L;
+    sp.parts.forEach((pt, k) => (pt.wseed = (seed ^ Math.imul(k + 1, 0x9e3779b1)) >>> 0));
     return sp;
   }
 
@@ -258,81 +269,73 @@ const FB = (() => {
     for (let k = 0; k < W / 3; k++) ctx.fillRect(r() * W, r() * H, 1, 1);
   }
 
+  // progress of one part along the pen path, given overall progress p in [0,1]
+  const local = (pt, sp, p) => (p >= 1 ? 1 : pt.nolin ? 0 : clamp((p * sp.total - pt.start) / pt.len));
+
   function drawFrame(ctx, sp, i, n, W, H) {
     const t = n > 1 ? i / (n - 1) : 1;
-    const s1 = clamp(t / 0.25), s2 = clamp((t - 0.25) / 0.25), s3 = clamp((t - 0.5) / 0.25), s4 = clamp((t - 0.75) / 0.25);
-    const r = rng((sp.seed ^ Math.imul(i + 1, 2654435761)) >>> 0);
+    const sketch = clamp(t / 0.5);            // pencil traces every part in order
+    const s2 = clamp((t - 0.2) / 0.3);        // lines tighten
+    const s3 = clamp((t - 0.5) / 0.25);       // watercolor + hatching
+    const s4 = clamp((t - 0.75) / 0.25);      // ink traces in the same order, highlights
     ctx.save();
     paper(ctx, W, H, sp.seed);
 
-    const scale = W * 0.34 * (0.78 + 0.18 * ease(t) + 0.05 * Math.sin(Math.PI * s4));
+    const scale = W * 0.34 * (0.8 + 0.16 * ease(t) + 0.05 * Math.sin(Math.PI * s4));
     ctx.translate(W / 2, H * 0.53);
     ctx.scale(scale, scale);
-    const px = 1 / scale; // one screen pixel in unit coords
+    const px = 1 / scale;
     ctx.lineJoin = ctx.lineCap = "round";
-    const jit = 0.05 * (1 - ease(s2)) + 0.008 * (1 - s4) + 0.003;
-
-    // construction guides
-    if (s2 < 1) {
-      ctx.strokeStyle = `rgba(110,110,110,${0.35 * (1 - s2)})`;
-      ctx.lineWidth = px;
-      const g = sp.guides;
-      for (const o of [g.head, g.body]) {
-        const fr = clamp(s1 * 1.4);
-        const p = partial(wobble(ellipse(o.cx, o.cy, o.rx * 1.05, o.ry * 1.05, 40), jit * 1.5, r), true, fr);
-        trace(ctx, p.pts, p.closed); ctx.stroke();
-      }
-      ctx.beginPath(); ctx.moveTo(g.head.cx - 0.02, g.head.cy - g.head.ry - 0.2); ctx.lineTo(g.body.cx + 0.02, g.body.cy + g.body.ry + 0.2);
-      ctx.moveTo(g.head.cx - g.head.rx, g.head.cy); ctx.lineTo(g.head.cx + g.head.rx, g.head.cy); ctx.stroke();
-    }
+    const jit = 0.028 * (1 - ease(s2)) + 0.004 * (1 - s4);
+    let tip = null;
 
     for (const part of sp.parts) {
-      const vis = part.core ? s1 : clamp((s2 - part.order * 0.85) / 0.15);
-      if (vis <= 0) continue;
-      const w = wobble(part.pts, jit, r);
+      const pv = local(part, sp, sketch);
+      if (pv <= 0) continue;
+      const w = wobble(part.pts, jit, rng(part.wseed)); // stable shape per part: tightens, never jumps
 
-      // watercolor fill
-      if (part.fill && part.closed && s3 > 0) {
-        ctx.globalAlpha = (part.eye ? Math.max(s3, s2) : s3) * 0.92;
+      // watercolor fill (eyes ink in as soon as they're drawn)
+      const fa = part.eye ? pv : part.nolin ? s3 : s3 * pv;
+      if (part.fill && part.closed && fa > 0) {
+        ctx.globalAlpha = fa * 0.92;
         ctx.fillStyle = part.fill;
-        trace(ctx, wobble(part.pts, 0.01 * (1 - s4), r), true); ctx.fill();
+        trace(ctx, part.eye ? w : wobble(part.pts, jit * 0.5, rng(part.wseed)), true); ctx.fill();
         ctx.globalAlpha = 1;
-        if (part.shade) {
+        if (part.shade && s3 > 0) {
           ctx.save();
           trace(ctx, part.pts, true); ctx.clip();
           ctx.strokeStyle = `rgba(40,30,60,${0.28 * s3 * (1 - 0.5 * s4)})`;
           ctx.lineWidth = px * 1.1;
           const xs = part.pts.map((p) => p[0]), ys = part.pts.map((p) => p[1]);
           const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-          const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+          const cy = (y0 + y1) / 2, n = Math.floor(34 * s3); // hatch lines appear one by one
           ctx.beginPath();
-          for (let d = -1; d <= 1; d += 0.06) {
-            const ox = cx + (x1 - x0) * 0.35 + d * (x1 - x0);
+          for (let k = 0; k < n; k++) {
+            const ox = x0 + (x1 - x0) * (0.35 + k * 0.03);
             ctx.moveTo(ox, y1); ctx.lineTo(ox + (y1 - y0) * 0.6, cy);
           }
           ctx.stroke();
           ctx.restore();
         }
-      } else if (part.eye && s2 > 0) {
-        ctx.globalAlpha = s2; ctx.fillStyle = part.fill;
-        trace(ctx, w, true); ctx.fill(); ctx.globalAlpha = 1;
       }
       if (part.nolin) continue;
 
-      // pencil
-      const p = partial(w, part.closed, vis);
-      const passes = s2 < 0.5 ? 2 : 1;
-      ctx.strokeStyle = `rgba(70,70,75,${(0.55 + 0.3 * s2) * (1 - 0.7 * s4)})`;
-      ctx.lineWidth = px * (part.width || 1) * 1.2;
-      for (let k = 0; k < passes; k++) {
-        trace(ctx, k ? wobble(p.pts, jit * 0.6, r) : p.pts, p.closed); ctx.stroke();
-      }
-      // ink
-      if (s4 > 0) {
-        ctx.strokeStyle = `rgba(28,22,24,${s4})`;
-        ctx.lineWidth = px * (part.width || 1) * (1 + 1.6 * s4);
-        const q = partial(wobble(part.pts, 0.004, r), part.closed, clamp(s4 * 1.3));
+      // pencil, traced up to the pen position
+      const p = partial(w, part.closed, pv);
+      ctx.strokeStyle = `rgba(70,70,75,${(0.6 + 0.3 * s2) * (1 - 0.7 * s4)})`;
+      ctx.lineWidth = px * (part.width || 1) * 1.3;
+      trace(ctx, p.pts, p.closed); ctx.stroke();
+      if (pv < 1) tip = p.pts[p.pts.length - 1];
+
+      // ink, same order
+      const iv = local(part, sp, s4);
+      if (iv > 0) {
+        const wi = wobble(part.pts, 0.004, rng(part.wseed));
+        const q = partial(wi, part.closed, iv);
+        ctx.strokeStyle = "rgb(28,22,24)";
+        ctx.lineWidth = px * (part.width || 1) * 2.4;
         trace(ctx, q.pts, q.closed); ctx.stroke();
+        if (iv < 1) tip = q.pts[q.pts.length - 1];
       }
     }
 
@@ -354,6 +357,20 @@ const FB = (() => {
         }
       }
     }
+
+    // pencil tip at the pen position
+    if (tip) {
+      const [x, y] = tip, L = 0.42;
+      ctx.lineWidth = px * 9; ctx.lineCap = "butt";
+      ctx.strokeStyle = "#f2c14e";
+      ctx.beginPath(); ctx.moveTo(x + 0.06, y - 0.06); ctx.lineTo(x + L, y - L); ctx.stroke();
+      ctx.strokeStyle = "#e89aa0";
+      ctx.beginPath(); ctx.moveTo(x + L - 0.02, y - L + 0.02); ctx.lineTo(x + L + 0.06, y - L - 0.06); ctx.stroke();
+      ctx.fillStyle = "#e9cfa3";
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + 0.03 + px * 4, y - 0.09 + px * 4); ctx.lineTo(x + 0.09 - px * 4, y - 0.03 - px * 4); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#333";
+      ctx.beginPath(); ctx.arc(x, y, px * 2.2, 0, 6.28); ctx.fill();
+    }
     ctx.restore();
 
     // page number + name
@@ -361,12 +378,7 @@ const FB = (() => {
     ctx.font = `${Math.round(W / 16)}px 'Patrick Hand', 'Comic Sans MS', cursive`;
     ctx.textAlign = "right";
     ctx.fillText(`${i + 1} / ${n}`, W - W * 0.04, H - H * 0.04);
-    if (s4 > 0.5) {
-      ctx.textAlign = "left";
-      ctx.globalAlpha = (s4 - 0.5) * 2;
-      ctx.fillText(sp.name, W * 0.13, H * 0.09);
-      ctx.globalAlpha = 1;
-    }
+    if (s4 >= 1) ctx.textAlign = "left", ctx.fillText(sp.name, W * 0.13, H * 0.09);
   }
 
   // ---------- player ----------
