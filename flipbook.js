@@ -273,7 +273,15 @@ const FB = (() => {
   const local = (pt, sp, p) => (p >= 1 ? 1 : pt.nolin ? 0 : clamp((p * sp.total - pt.start) / pt.len));
 
   // ---------- Pokémon mode: trace official artwork's line art ----------
-  const POKE_MAX = 1025;
+  // Gen-1 evolution lines (only forms within #1-151). Nested array = branch, picked by week seed.
+  const CHAINS = [[1,2,3],[4,5,6],[7,8,9],[10,11,12],[13,14,15],[16,17,18],[19,20],[21,22],[23,24],[25,26],[27,28],
+    [29,30,31],[32,33,34],[35,36],[37,38],[39,40],[41,42],[43,44,45],[46,47],[48,49],[50,51],[52,53],[54,55],[56,57],
+    [58,59],[60,61,62],[63,64,65],[66,67,68],[69,70,71],[72,73],[74,75,76],[77,78],[79,80],[81,82],[83],[84,85],[86,87],
+    [88,89],[90,91],[92,93,94],[95],[96,97],[98,99],[100,101],[102,103],[104,105],[106],[107],[108],[109,110],[111,112],
+    [113],[114],[115],[116,117],[118,119],[120,121],[122],[123],[124],[125],[126],[127],[128],[129,130],[131],[132],
+    [133,[134,135,136]],[137],[138,139],[140,141],[142],[143],[144],[145],[146],[147,148,149],[150],[151]];
+  const EVO_STEP = 500; // cumulative PLW per evolution stage
+  const evoLine = (seed) => CHAINS[seed % CHAINS.length].map((x) => (Array.isArray(x) ? x[(seed >>> 8) % x.length] : x));
   const ART = (id) => `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${id}.png`;
   const S = 220; // working resolution of the line-art grid
   const loaded = {};
@@ -288,10 +296,9 @@ const FB = (() => {
     });
   }
 
-  // Promise of a drawable species for a week seed: Pokémon if artwork loads, else original creature.
-  function loadSpecies(seed) {
-    return (loaded[seed] ??= (async () => {
-      const id = (seed % POKE_MAX) + 1;
+  // Promise of a drawable species for a Pokémon id; falls back to an original creature if artwork can't load.
+  function loadPokemon(id, seed) {
+    return (loaded[id] ??= (async () => {
       try {
         const [img, name] = await Promise.all([
           loadImg(ART(id)),
@@ -301,7 +308,7 @@ const FB = (() => {
         ]);
         return pokeSpecies(seed, id, img, name);
       } catch (e) {
-        return species(seed);
+        return species((seed ^ Math.imul(id, 2654435761)) >>> 0);
       }
     })());
   }
@@ -566,5 +573,5 @@ const FB = (() => {
     pause() { this.playing = false; if (this.ui.btn) this.ui.btn.textContent = "▶"; }
   }
 
-  return { fnv1a, isoWeek, species, loadSpecies, drawFrame, Player };
+  return { fnv1a, isoWeek, species, loadPokemon, evoLine, EVO_STEP, drawFrame, Player };
 })();

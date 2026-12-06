@@ -30,7 +30,8 @@
   .kid .row button { padding:3px 10px; font-size:.95rem; }
   .kid .row input { flex:1; accent-color:var(--ink); }
   .kid .name { font-size:1.25rem; }
-  .kid .plw { opacity:.7; font-size:.95rem; }
+  .kid .plw { opacity:.7; font-size:.92rem; margin-top:2px; }
+  .kid .badge { color:var(--accent); font-size:.95rem; margin-left:auto; }
   .preview { outline:3px dashed var(--accent); }
   #modal { position:fixed; inset:0; background:rgba(30,25,20,.6); display:none; align-items:center; justify-content:center; z-index:10; }
   #modal .kid { width:min(92vw,600px); }
@@ -63,25 +64,48 @@ const APPS_SCRIPT_URL = "";
 const gallery = document.getElementById("gallery");
 const msg = document.getElementById("msg");
 const modal = document.getElementById("modal");
-const getSpecies = (seed) => FB.loadSpecies(seed);
+let DATA = [];
 
-function kidCard(sp, user, plw, big = false) {
+// Walk weeks oldest→newest, accumulating each kid's PLW; every EVO_STEP unlocks one stage of that week's line.
+function annotate(weeks) {
+  const cum = {};
+  for (const wk of [...weeks].sort((a, b) => a.week.localeCompare(b.week))) {
+    wk.line = FB.evoLine(wk.seed);
+    for (const e of wk.entries) {
+      const k = e.user.toLowerCase();
+      e.cum = cum[k] = (cum[k] || 0) + e.plw;
+      e.stage = Math.min(wk.line.length - 1, Math.floor(e.cum / FB.EVO_STEP));
+      e.id = wk.line[e.stage];
+    }
+  }
+  return weeks;
+}
+
+function evoText(e, line) {
+  const next = (e.stage + 1) * FB.EVO_STEP;
+  const tail = e.stage < line.length - 1 ? `${next - e.cum} to evolve` : line.length > 1 ? "fully evolved" : "doesn't evolve";
+  return `${e.plw} pages · ${e.cum} total · ${tail}`;
+}
+
+function kidCard(sp, user, plw, info, evolved, big = false) {
   const el = document.createElement("div");
   el.className = "kid card";
   el.innerHTML = `<canvas></canvas>
-    <div class="row"><span class="name"></span><span class="plw"></span></div>
+    <div class="row"><span class="name"></span><span class="badge"></span></div>
+    <div class="plw"></div>
     <div class="row"><button>▶</button><input type="range" min="0" step="1"></div>`;
   el.querySelector(".name").textContent = user;
-  el.querySelector(".plw").textContent = `${plw} pages`;
+  el.querySelector(".plw").textContent = info;
+  if (evolved) el.querySelector(".badge").textContent = `★ evolved to ${sp.name}`;
   const cv = el.querySelector("canvas");
-  if (!big) cv.onclick = () => openModal(sp, user, plw);
+  if (!big) cv.onclick = () => openModal(sp, user, plw, info, evolved);
   el._init = () => new FB.Player(cv, sp, plw, { btn: el.querySelector("button"), range: el.querySelector("input") });
   return el;
 }
 
-function openModal(sp, user, plw) {
+function openModal(sp, user, plw, info, evolved) {
   modal.innerHTML = "";
-  const el = kidCard(sp, user, plw, true);
+  const el = kidCard(sp, user, plw, info, evolved, true);
   el.onclick = (e) => e.stopPropagation();
   modal.appendChild(el);
   modal.style.display = "flex";
@@ -92,9 +116,12 @@ modal.onclick = () => { modal.style.display = "none"; modal.innerHTML = ""; };
 async function render(weeks) {
   gallery.innerHTML = "";
   if (!weeks.length) { gallery.innerHTML = `<div class="empty">No flipbooks yet — be the first!</div>`; return; }
-  const all = await Promise.all(weeks.map((wk) => getSpecies(wk.seed)));
-  for (const [k, wk] of weeks.entries()) {
-    const sp = all[k];
+  DATA = annotate(weeks);
+  const ids = new Set(weeks.flatMap((wk) => [wk.line[0], ...wk.entries.map((e) => e.id)]));
+  const sps = {};
+  await Promise.all([...ids].map(async (id) => (sps[id] = await FB.loadPokemon(id, id))));
+  for (const wk of weeks) {
+    const sp = sps[wk.line[0]];
     const sec = document.createElement("section");
     sec.className = "week";
     sec.innerHTML = `<h2></h2><div class="meta"></div><div class="grid"></div>`;
@@ -102,7 +129,7 @@ async function render(weeks) {
     sec.querySelector(".meta").textContent = `${wk.entries.length} flipbook${wk.entries.length === 1 ? "" : "s"}`;
     const grid = sec.querySelector(".grid");
     gallery.appendChild(sec);
-    for (const e of wk.entries) { const c = kidCard(sp, e.user, e.plw); grid.appendChild(c); c._init(); }
+    for (const e of wk.entries) { const c = kidCard(sps[e.id], e.user, e.plw, evoText(e, wk.line), e.stage > 0); grid.appendChild(c); c._init(); }
   }
 }
 
@@ -112,10 +139,15 @@ document.getElementById("f").onsubmit = async (ev) => {
   const user = fd.get("username").trim(), plw = parseInt(fd.get("plw"), 10);
   if (!user || !(plw >= 1)) { msg.textContent = "Need a username and a PLW of at least 1."; return; }
   // instant local preview with this week's creature
-  const week = FB.isoWeek();
-  const sp = await getSpecies(FB.fnv1a(week));
+  const week = FB.isoWeek(), seed = FB.fnv1a(week);
+  const prev = DATA.filter((w) => w.week < week).flatMap((w) => w.entries).filter((e) => e.user.toLowerCase() === user.toLowerCase());
+  const [wk] = annotate([{ week, seed, entries: [{ user, plw }] }]);
+  const e = wk.entries[0];
+  e.cum += prev.reduce((a, x) => a + x.plw, 0);
+  e.stage = Math.min(wk.line.length - 1, Math.floor(e.cum / FB.EVO_STEP)); e.id = wk.line[e.stage];
+  const sp = await FB.loadPokemon(e.id, e.id);
   document.querySelector(".preview")?.remove();
-  const card = kidCard(sp, `${user} (preview)`, plw);
+  const card = kidCard(sp, `${user} (preview)`, plw, evoText(e, wk.line), e.stage > 0);
   card.classList.add("preview");
   card.style.maxWidth = "320px"; card.style.margin = "14px auto 0";
   ev.target.after(card); card._init().play();
