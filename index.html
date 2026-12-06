@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PLW Creature Flipbook</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Patrick+Hand&display=swap" rel="stylesheet">
+<style>
+  :root { --ink:#2a2320; --paper:#fbf6ea; --desk:#e9e1cf; --accent:#d9534f; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:'Patrick Hand','Comic Sans MS',cursive; background:var(--desk); color:var(--ink); }
+  header { padding:28px 20px 8px; text-align:center; }
+  h1 { margin:0; font-size:2.6rem; letter-spacing:1px; }
+  .sub { opacity:.75; font-size:1.15rem; margin-top:4px; }
+  main { max-width:1100px; margin:0 auto; padding:0 16px 60px; }
+  .card { background:var(--paper); border-radius:6px; box-shadow:0 2px 0 #cfc5ad, 0 6px 16px rgba(0,0,0,.08); }
+  form.card { display:flex; flex-wrap:wrap; gap:10px; align-items:end; padding:16px; margin:18px auto 8px; max-width:720px; }
+  form label { display:flex; flex-direction:column; font-size:1rem; flex:1 1 140px; }
+  form input { font:inherit; font-size:1.1rem; padding:6px 8px; border:1.5px solid #bbb; border-radius:4px; background:#fff; }
+  button { font:inherit; font-size:1.1rem; padding:7px 16px; border:none; border-radius:4px; background:var(--ink); color:var(--paper); cursor:pointer; }
+  #msg { width:100%; min-height:1.2em; font-size:1rem; }
+  section.week { margin-top:30px; }
+  .week h2 { margin:0 0 4px; font-size:1.7rem; }
+  .week .meta { opacity:.7; margin-bottom:10px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:16px; }
+  .kid { padding:10px; }
+  .kid canvas { width:100%; aspect-ratio:1; display:block; border-radius:3px; cursor:zoom-in; }
+  .kid .row { display:flex; align-items:center; gap:8px; margin-top:6px; }
+  .kid .row button { padding:3px 10px; font-size:.95rem; }
+  .kid .row input { flex:1; accent-color:var(--ink); }
+  .kid .name { font-size:1.25rem; }
+  .kid .plw { opacity:.7; font-size:.95rem; }
+  .preview { outline:3px dashed var(--accent); }
+  #modal { position:fixed; inset:0; background:rgba(30,25,20,.6); display:none; align-items:center; justify-content:center; z-index:10; }
+  #modal .kid { width:min(92vw,600px); }
+  .empty { opacity:.7; text-align:center; margin-top:30px; font-size:1.2rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>PLW Creature Flipbook</h1>
+  <div class="sub">A new creature hatches every week. Your PLW = how many pages your flipbook gets.</div>
+</header>
+<main>
+  <form class="card" id="f">
+    <label>Username <input name="username" maxlength="24" required autocomplete="off"></label>
+    <label>This week's PLW <input name="plw" type="number" min="1" max="100000" required></label>
+    <label>Passcode <input name="passcode" type="password" required></label>
+    <button type="submit">Draw it!</button>
+    <div id="msg"></div>
+  </form>
+  <div id="gallery"></div>
+</main>
+<div id="modal"></div>
+
+<script src="flipbook.js"></script>
+<script>
+// Deployed Apps Script web app URL (ends in /exec). Empty = form disabled.
+const APPS_SCRIPT_URL = "";
+
+const gallery = document.getElementById("gallery");
+const msg = document.getElementById("msg");
+const modal = document.getElementById("modal");
+const speciesCache = {};
+const getSpecies = (seed) => (speciesCache[seed] ??= FB.species(seed));
+
+function kidCard(sp, user, plw, big = false) {
+  const el = document.createElement("div");
+  el.className = "kid card";
+  el.innerHTML = `<canvas></canvas>
+    <div class="row"><span class="name"></span><span class="plw"></span></div>
+    <div class="row"><button>▶</button><input type="range" min="0" step="1"></div>`;
+  el.querySelector(".name").textContent = user;
+  el.querySelector(".plw").textContent = `${plw} pages`;
+  const cv = el.querySelector("canvas");
+  if (!big) cv.onclick = () => openModal(sp, user, plw);
+  el._init = () => new FB.Player(cv, sp, plw, { btn: el.querySelector("button"), range: el.querySelector("input") });
+  return el;
+}
+
+function openModal(sp, user, plw) {
+  modal.innerHTML = "";
+  const el = kidCard(sp, user, plw, true);
+  el.onclick = (e) => e.stopPropagation();
+  modal.appendChild(el);
+  modal.style.display = "flex";
+  el._init().play();
+}
+modal.onclick = () => { modal.style.display = "none"; modal.innerHTML = ""; };
+
+function render(weeks) {
+  gallery.innerHTML = "";
+  if (!weeks.length) { gallery.innerHTML = `<div class="empty">No flipbooks yet — be the first!</div>`; return; }
+  for (const wk of weeks) {
+    const sp = getSpecies(wk.seed);
+    const sec = document.createElement("section");
+    sec.className = "week";
+    sec.innerHTML = `<h2></h2><div class="meta"></div><div class="grid"></div>`;
+    sec.querySelector("h2").textContent = `${wk.week} · ${sp.name}`;
+    sec.querySelector(".meta").textContent = `${wk.entries.length} flipbook${wk.entries.length === 1 ? "" : "s"}`;
+    const grid = sec.querySelector(".grid");
+    gallery.appendChild(sec);
+    for (const e of wk.entries) { const c = kidCard(sp, e.user, e.plw); grid.appendChild(c); c._init(); }
+  }
+}
+
+document.getElementById("f").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const fd = new FormData(ev.target);
+  const user = fd.get("username").trim(), plw = parseInt(fd.get("plw"), 10);
+  if (!user || !(plw >= 1)) { msg.textContent = "Need a username and a PLW of at least 1."; return; }
+  // instant local preview with this week's creature
+  const week = FB.isoWeek();
+  const sp = getSpecies(FB.fnv1a(week));
+  document.querySelector(".preview")?.remove();
+  const card = kidCard(sp, `${user} (preview)`, plw);
+  card.classList.add("preview");
+  card.style.maxWidth = "320px"; card.style.margin = "14px auto 0";
+  ev.target.after(card); card._init().play();
+  if (!APPS_SCRIPT_URL) { msg.textContent = "Preview only — submissions not configured yet."; return; }
+  msg.textContent = "Sending…";
+  try {
+    await fetch(APPS_SCRIPT_URL, { method: "POST", mode: "no-cors", body: new URLSearchParams({ username: user, plw, passcode: fd.get("passcode") }) });
+    msg.textContent = `Sent! Your ${week} flipbook joins the gallery at the next weekly update. (Wrong passcode = it won't show up.)`;
+    ev.target.reset();
+  } catch (e) { msg.textContent = "Couldn't send — try again."; }
+};
+
+fetch("data/creatures.json", { cache: "no-store" })
+  .then((r) => r.json()).then(render)
+  .catch(() => { gallery.innerHTML = `<div class="empty">Couldn't load the gallery.</div>`; });
+</script>
+</body>
+</html>

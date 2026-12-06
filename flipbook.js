@@ -1,0 +1,412 @@
+// Creature Flipbook — procedural original creatures drawn as a hand-sketched flipbook.
+// Frame i of n: pencil gesture -> firm outline + features -> watercolor + hatching -> ink + highlights.
+
+const FB = (() => {
+  // ---------- seeded randomness ----------
+  function fnv1a(str) {
+    let h = 0x811c9dc5;
+    for (const b of new TextEncoder().encode(str)) {
+      h ^= b;
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h >>> 0;
+  }
+  function rng(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const clamp = (x) => Math.max(0, Math.min(1, x));
+  const ease = (x) => x * x * (3 - 2 * x);
+
+  function isoWeek(d = new Date()) {
+    const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+    const day = t.getUTCDay() || 7;
+    t.setUTCDate(t.getUTCDate() + 4 - day);
+    const y = t.getUTCFullYear();
+    const w = Math.ceil(((t - Date.UTC(y, 0, 1)) / 864e5 + 1) / 7);
+    return `${y}-W${String(w).padStart(2, "0")}`;
+  }
+
+  // ---------- geometry helpers (unit coords, creature ~ [-1,1]) ----------
+  function blob(cx, cy, rx, ry, harm, N = 56) {
+    const pts = [];
+    for (let k = 0; k < N; k++) {
+      const th = (k / N) * Math.PI * 2;
+      let m = 1;
+      for (const [f, a, p] of harm) m += a * Math.sin(f * th + p);
+      pts.push([cx + Math.cos(th) * rx * m, cy + Math.sin(th) * ry * m]);
+    }
+    return pts;
+  }
+  const ellipse = (cx, cy, rx, ry, N = 32) => blob(cx, cy, rx, ry, [], N);
+  function subdivide(pts, closed, times = 3) {
+    // Chaikin smoothing
+    for (let s = 0; s < times; s++) {
+      const out = [];
+      const L = pts.length;
+      const lim = closed ? L : L - 1;
+      if (!closed) out.push(pts[0]);
+      for (let i = 0; i < lim; i++) {
+        const p = pts[i], q = pts[(i + 1) % L];
+        out.push([0.75 * p[0] + 0.25 * q[0], 0.75 * p[1] + 0.25 * q[1]]);
+        out.push([0.25 * p[0] + 0.75 * q[0], 0.25 * p[1] + 0.75 * q[1]]);
+      }
+      if (!closed) out.push(pts[L - 1]);
+      pts = out;
+    }
+    return pts;
+  }
+  const harmonics = (r, amp) => [2, 3, 4, 5].map((f) => [f, (r() - 0.5) * amp, r() * 6.28]);
+
+  // ---------- species ----------
+  const SYL = ["ba", "zu", "mi", "lo", "ka", "pip", "ru", "fen", "dra", "chu", "vo", "nix", "ta", "gle", "orb", "spri", "mo", "quil", "bun", "zap"];
+
+  function species(seed) {
+    const r = rng(seed);
+    const pick = (a) => a[Math.floor(r() * a.length)];
+    const hue = Math.floor(r() * 360);
+    const sp = {
+      seed,
+      type: pick(["blob", "biped", "quad", "serpent"]),
+      ears: pick(["pointy", "round", "horns", "antenna", "none"]),
+      tail: pick(["bolt", "curl", "leaf", "flame", "none"]),
+      wings: r() < 0.3,
+      eyes: pick([2, 2, 2, 1, 3]),
+      spots: r() < 0.55 ? 2 + Math.floor(r() * 4) : 0,
+      color: `hsl(${hue},62%,62%)`,
+      accent: `hsl(${(hue + 140 + Math.floor(r() * 80)) % 360},58%,58%)`,
+      cheek: `hsl(${(hue + 330) % 360},80%,72%)`,
+      name: "",
+    };
+    const n = 2 + Math.floor(r() * 2);
+    for (let i = 0; i < n; i++) sp.name += pick(SYL);
+    sp.name = sp.name[0].toUpperCase() + sp.name.slice(1);
+    sp.parts = buildParts(sp, r);
+    return sp;
+  }
+
+  // Part: {pts, closed, fill, core, order, shade, hl, width}
+  function buildParts(sp, r) {
+    const P = [];
+    const add = (o) => P.push(Object.assign({ closed: true, fill: null, core: false, order: 0.5, shade: false, hl: false }, o));
+    let body, head, face;
+
+    if (sp.type === "blob") {
+      body = { cx: 0, cy: 0.12, rx: 0.62 + r() * 0.15, ry: 0.55 + r() * 0.12 };
+      head = body;
+      face = { cx: 0, cy: -0.02, s: 0.9 };
+    } else if (sp.type === "biped") {
+      body = { cx: 0, cy: 0.38, rx: 0.42 + r() * 0.1, ry: 0.4 + r() * 0.08 };
+      head = { cx: 0, cy: -0.3, rx: 0.42 + r() * 0.08, ry: 0.38 + r() * 0.06 };
+      face = { cx: 0, cy: -0.28, s: 0.75 };
+    } else if (sp.type === "quad") {
+      body = { cx: 0.1, cy: 0.28, rx: 0.62 + r() * 0.12, ry: 0.32 + r() * 0.06 };
+      head = { cx: -0.5, cy: -0.25, rx: 0.36, ry: 0.33 };
+      face = { cx: -0.55, cy: -0.24, s: 0.65 };
+    } else {
+      body = { cx: 0.1, cy: 0.45, rx: 0.5, ry: 0.28 };
+      head = { cx: -0.1, cy: -0.42, rx: 0.36, ry: 0.32 };
+      face = { cx: -0.12, cy: -0.4, s: 0.65 };
+    }
+    const top = { x: head.cx, y: head.cy - head.ry };
+    const back = { x: body.cx + body.rx * 0.85, y: body.cy };
+
+    // wings (behind)
+    if (sp.wings) {
+      for (const s of [-1, 1]) {
+        const wx = body.cx + s * body.rx * 0.6, wy = body.cy - body.ry * 0.6;
+        const pts = subdivide([[wx, wy], [wx + s * 0.55, wy - 0.55], [wx + s * 0.75, wy - 0.15], [wx + s * 0.45, wy + 0.1]], true, 3);
+        add({ pts, fill: sp.accent, order: 0.7 });
+      }
+    }
+    // tail
+    if (sp.tail !== "none") {
+      const bx = back.x, by = back.y;
+      let pts, closed = true, fill = sp.accent;
+      if (sp.tail === "bolt") {
+        pts = [[bx, by - 0.05], [bx + 0.25, by - 0.25], [bx + 0.18, by - 0.32], [bx + 0.5, by - 0.6], [bx + 0.3, by - 0.28], [bx + 0.36, by - 0.22], [bx + 0.05, by + 0.08]];
+      } else if (sp.tail === "leaf") {
+        pts = subdivide([[bx, by], [bx + 0.3, by - 0.15], [bx + 0.55, by - 0.55], [bx + 0.2, by - 0.4]], true, 3);
+      } else if (sp.tail === "flame") {
+        pts = subdivide([[bx, by + 0.05], [bx + 0.35, by - 0.05], [bx + 0.45, by - 0.35], [bx + 0.38, by - 0.6], [bx + 0.3, by - 0.38], [bx + 0.2, by - 0.5], [bx + 0.08, by - 0.2]], true, 3);
+        fill = "hsl(28,95%,62%)";
+      } else {
+        pts = [];
+        for (let k = 0; k <= 40; k++) {
+          const a = k * 0.28, rad = 0.32 * (1 - k / 48);
+          pts.push([bx + 0.25 + Math.cos(-a) * rad * 0.9,by - 0.25 + Math.sin(-a) * rad]);
+        }
+        pts.unshift([bx, by]);
+        closed = false; fill = null;
+      }
+      add({ pts, closed, fill, order: 0.55, width: closed ? 1 : 2.4 });
+    }
+    // legs / feet (behind body)
+    if (sp.type === "quad") {
+      for (const dx of [-0.4, -0.15, 0.25, 0.5]) {
+        const x = body.cx + dx * body.rx;
+        add({ pts: subdivide([[x - 0.08, body.cy], [x + 0.08, body.cy], [x + 0.09, body.cy + body.ry + 0.22], [x - 0.09, body.cy + body.ry + 0.22]], true, 2), fill: sp.color, order: 0.2, shade: true });
+      }
+    } else if (sp.type !== "serpent") {
+      for (const s of [-1, 1]) add({ pts: ellipse(body.cx + s * body.rx * 0.5, body.cy + body.ry * 0.95, 0.17, 0.09), fill: sp.color, order: 0.2 });
+    }
+    // ears / horns (behind head)
+    if (sp.ears !== "none") {
+      for (const s of [-1, 1]) {
+        const ex = top.x + s * head.rx * 0.55, ey = top.y + head.ry * 0.25;
+        let pts, closed = true, fill = sp.color;
+        if (sp.ears === "pointy") pts = subdivide([[ex - s * 0.12, ey + 0.05], [ex + s * 0.15, ey - 0.45], [ex + s * 0.16, ey + 0.08]], true, 2);
+        else if (sp.ears === "round") pts = ellipse(ex + s * 0.05, ey - 0.12, 0.17, 0.17);
+        else if (sp.ears === "horns") { pts = subdivide([[ex - s * 0.06, ey], [ex + s * 0.22, ey - 0.3], [ex + s * 0.08, ey - 0.42], [ex + s * 0.07, ey + 0.02]], true, 2); fill = "hsl(40,40%,85%)"; }
+        else { pts = subdivide([[ex - s * 0.05, ey], [ex + s * 0.05, ey - 0.3], [ex + s * 0.15, ey - 0.45]], false, 3); closed = false; fill = null; }
+        add({ pts, closed, fill, order: 0.35, width: closed ? 1 : 1.8 });
+        if (sp.ears === "antenna") add({ pts: ellipse(ex + s * 0.15, ey - 0.48, 0.06, 0.06, 16), fill: sp.accent, order: 0.4 });
+      }
+    }
+    // serpent coil segments
+    if (sp.type === "serpent") {
+      add({ pts: blob(0.05, 0.05, 0.3, 0.3, harmonics(r, 0.05)), fill: sp.color, core: true, shade: true, hl: true });
+    }
+    // body + head (core)
+    add({ pts: blob(body.cx, body.cy, body.rx, body.ry, harmonics(r, 0.08)), fill: sp.color, core: true, shade: true, hl: true });
+    // spots (on body flanks, under belly patch)
+    for (let k = 0; k < sp.spots; k++) {
+      const side = k % 2 ? 1 : -1;
+      add({ pts: ellipse(body.cx + side * body.rx * (0.6 + r() * 0.22), body.cy + body.ry * (r() - 0.5) * 0.8, 0.05 + r() * 0.04, 0.05 + r() * 0.04, 16), fill: sp.accent, order: 0.75 });
+    }
+    // belly patch
+    add({ pts: ellipse(body.cx - (sp.type === "quad" ? 0.1 : 0), body.cy + body.ry * 0.2, body.rx * 0.55, body.ry * 0.5), fill: "hsl(45,70%,90%)", order: 0.6 });
+    if (head !== body) add({ pts: blob(head.cx, head.cy, head.rx, head.ry, harmonics(r, 0.06)), fill: sp.color, core: true, shade: true, hl: true });
+    // arms
+    if (sp.type === "biped" || sp.type === "blob") {
+      for (const s of [-1, 1]) {
+        const ax = body.cx + s * body.rx * 0.85, ay = body.cy - body.ry * 0.1;
+        add({ pts: subdivide([[ax, ay], [ax + s * 0.18, ay + 0.08], [ax + s * 0.12, ay + 0.2]], false, 3), closed: false, order: 0.45, width: 1.8 });
+      }
+    }
+    // face
+    const fs = face.s, eyes = [];
+    const ex = sp.eyes === 1 ? [0] : sp.eyes === 2 ? [-0.17, 0.17] : [-0.22, 0, 0.22];
+    for (const dx of ex) {
+      const e = { x: face.cx + dx * fs, y: face.cy - 0.05 * fs + (dx === 0 && sp.eyes === 3 ? -0.08 : 0), r: (sp.eyes === 1 ? 0.13 : 0.085) * fs };
+      eyes.push(e);
+      add({ pts: ellipse(e.x, e.y, e.r * 0.85, e.r, 20), fill: "#2a2320", order: 0.3, eye: e });
+    }
+    add({ pts: subdivide([[face.cx - 0.09 * fs, face.cy + 0.12 * fs], [face.cx, face.cy + 0.18 * fs], [face.cx + 0.09 * fs, face.cy + 0.12 * fs]], false, 3), closed: false, order: 0.4, width: 1.6 });
+    for (const s of [-1, 1]) add({ pts: ellipse(face.cx + s * 0.27 * fs, face.cy + 0.1 * fs, 0.06 * fs, 0.04 * fs, 16), fill: sp.cheek, order: 0.8, nolin: true });
+
+    sp.guides = { head, body };
+    return P;
+  }
+
+  // ---------- drawing ----------
+  function wobble(pts, amp, r) {
+    if (amp <= 0) return pts;
+    const f1 = 1 + Math.floor(r() * 3), p1 = r() * 6.28, p2 = r() * 6.28, p3 = r() * 6.28;
+    const L = pts.length;
+    return pts.map(([x, y], k) => {
+      const u = (k / L) * Math.PI * 2;
+      return [x + amp * (Math.sin(f1 * u + p1) + 0.5 * Math.sin(3 * u + p3)), y + amp * Math.sin(f1 * u + p2)];
+    });
+  }
+  function trace(ctx, pts, closed) {
+    const L = pts.length;
+    if (L < 2) return;
+    ctx.beginPath();
+    if (!closed) {
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < L - 1; i++) {
+        const mx = (pts[i][0] + pts[i + 1][0]) / 2, my = (pts[i][1] + pts[i + 1][1]) / 2;
+        ctx.quadraticCurveTo(pts[i][0], pts[i][1], mx, my);
+      }
+      ctx.lineTo(pts[L - 1][0], pts[L - 1][1]);
+      return;
+    }
+    const m0 = [(pts[L - 1][0] + pts[0][0]) / 2, (pts[L - 1][1] + pts[0][1]) / 2];
+    ctx.moveTo(m0[0], m0[1]);
+    for (let i = 0; i < L; i++) {
+      const q = pts[(i + 1) % L];
+      ctx.quadraticCurveTo(pts[i][0], pts[i][1], (pts[i][0] + q[0]) / 2, (pts[i][1] + q[1]) / 2);
+    }
+    ctx.closePath();
+  }
+  function partial(pts, closed, frac) {
+    if (frac >= 1) return { pts, closed };
+    const k = Math.max(2, Math.ceil(pts.length * frac));
+    return { pts: (closed ? pts.concat([pts[0]]) : pts).slice(0, k), closed: false };
+  }
+
+  function paper(ctx, W, H, seed) {
+    ctx.fillStyle = "#fbf6ea";
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = "rgba(90,140,200,0.13)";
+    ctx.lineWidth = 1;
+    const gap = Math.max(14, W / 18);
+    for (let y = gap * 1.5; y < H; y += gap) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+    }
+    ctx.strokeStyle = "rgba(220,90,90,0.18)";
+    ctx.beginPath(); ctx.moveTo(W * 0.1, 0); ctx.lineTo(W * 0.1, H); ctx.stroke();
+    const r = rng(seed ^ 0xabcdef);
+    ctx.fillStyle = "rgba(120,100,70,0.08)";
+    for (let k = 0; k < W / 3; k++) ctx.fillRect(r() * W, r() * H, 1, 1);
+  }
+
+  function drawFrame(ctx, sp, i, n, W, H) {
+    const t = n > 1 ? i / (n - 1) : 1;
+    const s1 = clamp(t / 0.25), s2 = clamp((t - 0.25) / 0.25), s3 = clamp((t - 0.5) / 0.25), s4 = clamp((t - 0.75) / 0.25);
+    const r = rng((sp.seed ^ Math.imul(i + 1, 2654435761)) >>> 0);
+    ctx.save();
+    paper(ctx, W, H, sp.seed);
+
+    const scale = W * 0.34 * (0.78 + 0.18 * ease(t) + 0.05 * Math.sin(Math.PI * s4));
+    ctx.translate(W / 2, H * 0.53);
+    ctx.scale(scale, scale);
+    const px = 1 / scale; // one screen pixel in unit coords
+    ctx.lineJoin = ctx.lineCap = "round";
+    const jit = 0.05 * (1 - ease(s2)) + 0.008 * (1 - s4) + 0.003;
+
+    // construction guides
+    if (s2 < 1) {
+      ctx.strokeStyle = `rgba(110,110,110,${0.35 * (1 - s2)})`;
+      ctx.lineWidth = px;
+      const g = sp.guides;
+      for (const o of [g.head, g.body]) {
+        const fr = clamp(s1 * 1.4);
+        const p = partial(wobble(ellipse(o.cx, o.cy, o.rx * 1.05, o.ry * 1.05, 40), jit * 1.5, r), true, fr);
+        trace(ctx, p.pts, p.closed); ctx.stroke();
+      }
+      ctx.beginPath(); ctx.moveTo(g.head.cx - 0.02, g.head.cy - g.head.ry - 0.2); ctx.lineTo(g.body.cx + 0.02, g.body.cy + g.body.ry + 0.2);
+      ctx.moveTo(g.head.cx - g.head.rx, g.head.cy); ctx.lineTo(g.head.cx + g.head.rx, g.head.cy); ctx.stroke();
+    }
+
+    for (const part of sp.parts) {
+      const vis = part.core ? s1 : clamp((s2 - part.order * 0.85) / 0.15);
+      if (vis <= 0) continue;
+      const w = wobble(part.pts, jit, r);
+
+      // watercolor fill
+      if (part.fill && part.closed && s3 > 0) {
+        ctx.globalAlpha = (part.eye ? Math.max(s3, s2) : s3) * 0.92;
+        ctx.fillStyle = part.fill;
+        trace(ctx, wobble(part.pts, 0.01 * (1 - s4), r), true); ctx.fill();
+        ctx.globalAlpha = 1;
+        if (part.shade) {
+          ctx.save();
+          trace(ctx, part.pts, true); ctx.clip();
+          ctx.strokeStyle = `rgba(40,30,60,${0.28 * s3 * (1 - 0.5 * s4)})`;
+          ctx.lineWidth = px * 1.1;
+          const xs = part.pts.map((p) => p[0]), ys = part.pts.map((p) => p[1]);
+          const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+          const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+          ctx.beginPath();
+          for (let d = -1; d <= 1; d += 0.06) {
+            const ox = cx + (x1 - x0) * 0.35 + d * (x1 - x0);
+            ctx.moveTo(ox, y1); ctx.lineTo(ox + (y1 - y0) * 0.6, cy);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+      } else if (part.eye && s2 > 0) {
+        ctx.globalAlpha = s2; ctx.fillStyle = part.fill;
+        trace(ctx, w, true); ctx.fill(); ctx.globalAlpha = 1;
+      }
+      if (part.nolin) continue;
+
+      // pencil
+      const p = partial(w, part.closed, vis);
+      const passes = s2 < 0.5 ? 2 : 1;
+      ctx.strokeStyle = `rgba(70,70,75,${(0.55 + 0.3 * s2) * (1 - 0.7 * s4)})`;
+      ctx.lineWidth = px * (part.width || 1) * 1.2;
+      for (let k = 0; k < passes; k++) {
+        trace(ctx, k ? wobble(p.pts, jit * 0.6, r) : p.pts, p.closed); ctx.stroke();
+      }
+      // ink
+      if (s4 > 0) {
+        ctx.strokeStyle = `rgba(28,22,24,${s4})`;
+        ctx.lineWidth = px * (part.width || 1) * (1 + 1.6 * s4);
+        const q = partial(wobble(part.pts, 0.004, r), part.closed, clamp(s4 * 1.3));
+        trace(ctx, q.pts, q.closed); ctx.stroke();
+      }
+    }
+
+    // highlights
+    if (s4 > 0) {
+      ctx.fillStyle = `rgba(255,255,255,${0.6 * s4})`;
+      for (const part of sp.parts) {
+        if (part.hl) {
+          const xs = part.pts.map((p) => p[0]), ys = part.pts.map((p) => p[1]);
+          const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+          ctx.beginPath();
+          ctx.ellipse(x0 + (x1 - x0) * 0.3, y0 + (y1 - y0) * 0.25, (x1 - x0) * 0.1, (y1 - y0) * 0.06, -0.6, 0, 6.28);
+          ctx.fill();
+        }
+        if (part.eye) {
+          ctx.beginPath();
+          ctx.arc(part.eye.x - part.eye.r * 0.3, part.eye.y - part.eye.r * 0.35, part.eye.r * 0.32, 0, 6.28);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.restore();
+
+    // page number + name
+    ctx.fillStyle = "rgba(60,50,40,0.7)";
+    ctx.font = `${Math.round(W / 16)}px 'Patrick Hand', 'Comic Sans MS', cursive`;
+    ctx.textAlign = "right";
+    ctx.fillText(`${i + 1} / ${n}`, W - W * 0.04, H - H * 0.04);
+    if (s4 > 0.5) {
+      ctx.textAlign = "left";
+      ctx.globalAlpha = (s4 - 0.5) * 2;
+      ctx.fillText(sp.name, W * 0.13, H * 0.09);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  // ---------- player ----------
+  class Player {
+    constructor(canvas, sp, n, ui = {}) {
+      this.c = canvas; this.ctx = canvas.getContext("2d");
+      this.sp = sp; this.n = Math.max(1, n | 0); this.i = this.n - 1;
+      this.ui = ui; this.playing = false; this.fps = 12;
+      if (ui.range) { ui.range.max = this.n - 1; ui.range.value = this.i; ui.range.oninput = () => { this.pause(); this.show(+ui.range.value); }; }
+      if (ui.btn) ui.btn.onclick = () => (this.playing ? this.pause() : this.play());
+      this.show(this.i);
+    }
+    show(i) {
+      this.i = i;
+      const dpr = window.devicePixelRatio || 1, W = this.c.clientWidth || this.c.width, H = this.c.clientHeight || this.c.height;
+      if (this.c.width !== Math.round(W * dpr)) { this.c.width = Math.round(W * dpr); this.c.height = Math.round(H * dpr); }
+      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawFrame(this.ctx, this.sp, i, this.n, W, H);
+      if (this.ui.range) this.ui.range.value = i;
+    }
+    play() {
+      if (this.i >= this.n - 1) this.i = -1;
+      this.playing = true; if (this.ui.btn) this.ui.btn.textContent = "❚❚";
+      let last = performance.now(), acc = 0;
+      const step = (now) => {
+        if (!this.playing) return;
+        acc += now - last; last = now;
+        const adv = Math.floor(acc / (1000 / this.fps));
+        if (adv > 0) {
+          acc -= adv * (1000 / this.fps);
+          const ni = Math.min(this.n - 1, this.i + adv);
+          this.show(ni);
+          if (ni >= this.n - 1) return this.pause();
+        }
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    }
+    pause() { this.playing = false; if (this.ui.btn) this.ui.btn.textContent = "▶"; }
+  }
+
+  return { fnv1a, isoWeek, species, drawFrame, Player };
+})();

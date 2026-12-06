@@ -1,0 +1,42 @@
+name: Weekly creature sync
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'   # Mon 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: DataVizHonduran/creature-flipbook-data
+          token: ${{ secrets.DATA_REPO_TOKEN }}
+          path: data_private
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests
+      - name: Sync
+        env:
+          SHEET_URL: ${{ secrets.SHEET_URL }}
+          SHEET_TOKEN: ${{ secrets.SHEET_TOKEN }}
+        run: python scripts/sync.py --csv data_private/submissions.csv --json data/creatures.json
+      - name: Commit private CSV
+        working-directory: data_private
+        run: |
+          git config user.email "actions@github.com"; git config user.name "GitHub Actions"
+          git add submissions.csv
+          git diff --staged --quiet || git commit -m "chore: submissions snapshot"
+          git pull --rebase && git push
+      - name: Commit public JSON
+        run: |
+          git config user.email "actions@github.com"; git config user.name "GitHub Actions"
+          git add data/creatures.json
+          git diff --staged --quiet || git commit -m "chore: weekly creatures"
+          git pull --rebase && git push
