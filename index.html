@@ -47,7 +47,6 @@
   <form class="card" id="f">
     <label>Username <input name="username" maxlength="24" required autocomplete="off"></label>
     <label>This week's PLW <input name="plw" type="number" min="1" max="100000" required></label>
-    <label>Passcode <input name="passcode" type="password" required></label>
     <button type="submit">Draw it!</button>
     <div id="msg"></div>
   </form>
@@ -171,8 +170,8 @@ document.getElementById("f").onsubmit = async (ev) => {
   if (!APPS_SCRIPT_URL) { msg.textContent = "Preview only — submissions not configured yet."; return; }
   msg.textContent = "Sending…";
   try {
-    await fetch(APPS_SCRIPT_URL, { method: "POST", mode: "no-cors", body: new URLSearchParams({ username: user, plw, passcode: fd.get("passcode") }) });
-    msg.textContent = `Sent! Your ${week} flipbook joins the gallery at the next weekly update. (Wrong passcode = it won't show up.)`;
+    await fetch(APPS_SCRIPT_URL, { method: "POST", mode: "no-cors", body: new URLSearchParams({ username: user, plw }) });
+    msg.textContent = `Sent! Your ${week} flipbook joins the gallery at the next weekly update.`;
     ev.target.reset();
   } catch (err) { msg.textContent = "Couldn't send — try again."; }
 };

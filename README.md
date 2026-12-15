@@ -11,7 +11,7 @@ Pokémon artwork © Nintendo / Game Freak / The Pokémon Company; fan project, n
 
 ## Setup
 1. New Google Sheet → Extensions → Apps Script → paste `Code.gs`.
-2. Project Settings → Script Properties: `FORM_PASSCODE`, `SHEET_TOKEN`.
+2. Project Settings → Script Properties: `SHEET_TOKEN`.
 3. Deploy → New deployment → Web app, execute as Me, access Anyone → copy `/exec` URL.
 4. Put URL in `APPS_SCRIPT_URL` in `index.html`.
 5. Repo secrets: `SHEET_URL` (the /exec URL), `SHEET_TOKEN`, `DATA_REPO_TOKEN` (fine-grained PAT, contents:write on `creature-flipbook-data`).
