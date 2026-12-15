@@ -555,9 +555,9 @@ const FB = (() => {
     pageLabels(ctx, forms[k], i, n, W, H, done);
   }
 
-  // Pages left after the final form: rays behind, sparkles on top. Bigger PLW (up to the 300 cap) = more of both.
+  // Pages left after the final form: rays behind, sparkles on top. Bigger PLW (full at 300) = more of both.
   function celebrate(ctx, sp, ci, i, n, W, H) {
-    const grand = clamp(n / 300), fade = clamp((ci + 1) / 12);
+    const grand = clamp(n / 300), fade = clamp((ci + 1) / 4);
     const cx = W / 2, cy = H * 0.53;
     const rays = (g) => {
       const k = 8 + Math.round(16 * grand), R = W * 0.8, rot = ci * 0.02;

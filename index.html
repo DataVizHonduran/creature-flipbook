@@ -30,7 +30,7 @@
   <h1>PLW Pokémon Flipbook</h1>
   <div class="sub">Pokémon: <b id="mon">…</b>. Enter your PLW: 1 PLW = 1 page. Every 150 pages draws a Pokémon, extra pages evolve it, and leftovers celebrate.</div>
   <form class="card" id="f">
-    <input name="plw" type="number" min="1" max="300" placeholder="PLW" required autofocus>
+    <input name="plw" type="number" min="1" max="310" placeholder="PLW" required autofocus>
     <button type="submit">Draw it!</button>
     <button type="button" id="rand" title="Random Pokémon">🎲 Random</button>
   </form>
@@ -63,7 +63,7 @@ document.getElementById("rand").onclick = () => {
 
 document.getElementById("f").onsubmit = async (ev) => {
   ev.preventDefault();
-  const plw = Math.min(300, parseInt(new FormData(ev.target).get("plw"), 10));
+  const plw = Math.min(310, parseInt(new FormData(ev.target).get("plw"), 10));
   if (!(plw >= 1)) return;
   const all = await sps;
   const forms = all.slice(0, Math.max(1, Math.min(all.length, Math.floor(plw / FB.SEG))));
