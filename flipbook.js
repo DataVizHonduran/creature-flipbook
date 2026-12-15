@@ -280,7 +280,6 @@ const FB = (() => {
     [88,89],[90,91],[92,93,94],[95],[96,97],[98,99],[100,101],[102,103],[104,105],[106],[107],[108],[109,110],[111,112],
     [113],[114],[115],[116,117],[118,119],[120,121],[122],[123],[124],[125],[126],[127],[128],[129,130],[131],[132],
     [133,[134,135,136]],[137],[138,139],[140,141],[142],[143],[144],[145],[146],[147,148,149],[150],[151]];
-  const EVO_STEP = 500; // cumulative PLW per evolution stage
   const evoLine = (seed) => CHAINS[seed % CHAINS.length].map((x) => (Array.isArray(x) ? x[(seed >>> 8) % x.length] : x));
   const ART = (id) => `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${id}.png`;
   const S = 220; // working resolution of the line-art grid
@@ -369,11 +368,12 @@ const FB = (() => {
     return { kind: "poke", seed, id, name, img, order, pencil: layer("rgb(80,80,88)"), ink: layer("rgb(28,22,24)"), wash };
   }
 
-  function drawPoke(ctx, sp, i, n, W, H) {
+  function drawPoke(ctx, sp, i, n, W, H, under) {
     const t = n > 1 ? i / (n - 1) : 1;
     const sketch = clamp(t / 0.5), s3 = clamp((t - 0.5) / 0.25), s4 = clamp((t - 0.75) / 0.25);
     const art = clamp((s4 - 0.6) / 0.4);
     paper(ctx, W, H, sp.seed);
+    if (under) under(ctx);
     const D = W * 0.8 * (0.82 + 0.16 * ease(t)), ox = (W - D) / 2, oy = (H - D) / 2 + H * 0.02, p = D / S;
     const N = sp.order.length;
     let tip = null;
@@ -423,8 +423,8 @@ const FB = (() => {
     if (showName) { ctx.textAlign = "left"; ctx.fillText(sp.name, W * 0.13, H * 0.09); }
   }
 
-  function drawFrame(ctx, sp, i, n, W, H) {
-    if (sp.kind === "poke") return drawPoke(ctx, sp, i, n, W, H);
+  function drawFrame(ctx, sp, i, n, W, H, under) {
+    if (sp.kind === "poke") return drawPoke(ctx, sp, i, n, W, H, under);
     const t = n > 1 ? i / (n - 1) : 1;
     const sketch = clamp(t / 0.5);            // pencil traces every part in order
     const s2 = clamp((t - 0.2) / 0.3);        // lines tighten
@@ -432,6 +432,7 @@ const FB = (() => {
     const s4 = clamp((t - 0.75) / 0.25);      // ink traces in the same order, highlights
     ctx.save();
     paper(ctx, W, H, sp.seed);
+    if (under) under(ctx);
 
     const scale = W * 0.34 * (0.8 + 0.16 * ease(t) + 0.05 * Math.sin(Math.PI * s4));
     ctx.translate(W / 2, H * 0.53);
@@ -531,6 +532,8 @@ const FB = (() => {
   const SEG = 150, FLASH = 15;
   // forms: species to draw in order (base, then unlocked evolutions); i = global page, n = PLW
   function drawBook(ctx, forms, i, n, W, H) {
+    const end = forms.length * SEG;
+    if (i >= end) return celebrate(ctx, forms[forms.length - 1], i - end, i, n, W, H);
     const k = Math.min(forms.length - 1, Math.floor(i / SEG));
     const li = Math.min(SEG - 1, i - k * SEG);
     let done;
@@ -550,6 +553,36 @@ const FB = (() => {
       done = li === SEG - 1;
     }
     pageLabels(ctx, forms[k], i, n, W, H, done);
+  }
+
+  // Pages left after the final form: rays behind, sparkles on top. Bigger PLW = more of both.
+  function celebrate(ctx, sp, ci, i, n, W, H) {
+    const grand = clamp(n / 1000), fade = clamp((ci + 1) / 12);
+    const cx = W / 2, cy = H * 0.53;
+    const rays = (g) => {
+      const k = 8 + Math.round(16 * grand), R = W * 0.8, rot = ci * 0.02;
+      g.fillStyle = `rgba(255,196,60,${(0.15 + 0.15 * grand) * fade})`;
+      for (let j = 0; j < k; j++) {
+        const a = rot + (j * 2 * Math.PI) / k, w = Math.PI / k / 1.6;
+        g.beginPath(); g.moveTo(cx, cy);
+        g.arc(cx, cy, R, a - w, a + w); g.closePath(); g.fill();
+      }
+    };
+    drawFrame(ctx, sp, SEG - 1, SEG, W, H, rays);
+    const r = rng(sp.seed ^ 0x5eed), count = 8 + Math.round(42 * grand);
+    for (let j = 0; j < count; j++) {
+      const x = W * (0.08 + 0.84 * r()), y = H * (0.08 + 0.84 * r()), ph = r() * 6.28, sz = (3 + 6 * r()) * (W / 300);
+      const tw = Math.max(0, Math.sin(ci * 0.35 + ph)) * fade;
+      if (tw <= 0) continue;
+      ctx.fillStyle = j % 3 ? `rgba(255,215,80,${tw})` : `rgba(255,255,255,${tw})`;
+      ctx.beginPath();
+      for (let q = 0; q < 8; q++) {
+        const a = (q * Math.PI) / 4, rr = q % 2 ? sz * tw * 0.3 : sz * tw * 1.6;
+        ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+      }
+      ctx.closePath(); ctx.fill();
+    }
+    pageLabels(ctx, sp, i, n, W, H, true);
   }
 
   // ---------- player ----------
@@ -592,5 +625,5 @@ const FB = (() => {
     pause() { this.playing = false; if (this.ui.btn) this.ui.btn.textContent = "▶"; }
   }
 
-  return { fnv1a, isoWeek, species, loadPokemon, evoLine, EVO_STEP, SEG, drawFrame, drawBook, Player };
+  return { fnv1a, isoWeek, species, loadPokemon, evoLine, SEG, drawFrame, drawBook, Player };
 })();
