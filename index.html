@@ -28,10 +28,11 @@
 <body>
 <main>
   <h1>PLW Pokémon Flipbook</h1>
-  <div class="sub">This week: <b id="mon">…</b>. Enter your PLW: 1 PLW = 1 page. Every 150 pages draws a Pokémon, extra pages evolve it, and leftovers celebrate.</div>
+  <div class="sub"><span id="lbl">This week</span>: <b id="mon">…</b>. Enter your PLW: 1 PLW = 1 page. Every 150 pages draws a Pokémon, extra pages evolve it, and leftovers celebrate.</div>
   <form class="card" id="f">
     <input name="plw" type="number" min="1" max="5000" placeholder="PLW" required autofocus>
     <button type="submit">Draw it!</button>
+    <button type="button" id="rand" title="Random Pokémon">🎲 Random</button>
   </form>
   <div class="card" id="book">
     <canvas></canvas>
@@ -43,9 +44,22 @@
 
 <script src="flipbook.js"></script>
 <script>
-const line = FB.evoLine(FB.fnv1a(FB.isoWeek()));
-const sps = Promise.all(line.map((id) => FB.loadPokemon(id, id)));
-sps.then((s) => (document.getElementById("mon").textContent = s.map((x) => x.name).join(" → ")));
+let line, sps;
+function setLine(seed) {
+  line = FB.evoLine(seed);
+  sps = Promise.all(line.map((id) => FB.loadPokemon(id, id)));
+  document.getElementById("mon").textContent = "…";
+  sps.then((s) => (document.getElementById("mon").textContent = s.map((x) => x.name).join(" → ")));
+}
+setLine(FB.fnv1a(FB.isoWeek()));
+
+document.getElementById("rand").onclick = () => {
+  const cur = line[0];
+  do setLine((Math.random() * 2 ** 32) >>> 0); while (line[0] === cur);
+  document.getElementById("lbl").textContent = "Random pick";
+  const f = document.getElementById("f");
+  if (f.plw.value) f.requestSubmit();
+};
 
 document.getElementById("f").onsubmit = async (ev) => {
   ev.preventDefault();
