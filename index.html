@@ -28,7 +28,7 @@
 <body>
 <main>
   <h1>PLW Pokémon Flipbook</h1>
-  <div class="sub"><span id="lbl">This week</span>: <b id="mon">…</b>. Enter your PLW: 1 PLW = 1 page. Every 150 pages draws a Pokémon, extra pages evolve it, and leftovers celebrate.</div>
+  <div class="sub">Pokémon: <b id="mon">…</b>. Enter your PLW: 1 PLW = 1 page. Every 150 pages draws a Pokémon, extra pages evolve it, and leftovers celebrate.</div>
   <form class="card" id="f">
     <input name="plw" type="number" min="1" max="300" placeholder="PLW" required autofocus>
     <button type="submit">Draw it!</button>
@@ -51,12 +51,12 @@ function setLine(seed) {
   document.getElementById("mon").textContent = "…";
   sps.then((s) => (document.getElementById("mon").textContent = s.map((x) => x.name).join(" → ")));
 }
-setLine(FB.fnv1a(FB.isoWeek()));
+const randomSeed = () => (Math.random() * 2 ** 32) >>> 0;
+setLine(randomSeed());
 
 document.getElementById("rand").onclick = () => {
   const cur = line[0];
-  do setLine((Math.random() * 2 ** 32) >>> 0); while (line[0] === cur);
-  document.getElementById("lbl").textContent = "Random pick";
+  do setLine(randomSeed()); while (line[0] === cur);
   const f = document.getElementById("f");
   if (f.plw.value) f.requestSubmit();
 };
